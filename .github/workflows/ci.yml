@@ -16,8 +16,15 @@ env:
   DOTNET_NOLOGO: true
 
 jobs:
+  # Linux runner choice. A pull request from a fork always runs on a GitHub-hosted runner
+  # (ubuntu-latest). All other events (push, tag, schedule, manual run, a call from another
+  # workflow, and a pull request from a branch in this repository) use the runner labels in the
+  # repository variable LINUX_RUNS_ON, as a JSON array. When LINUX_RUNS_ON is not set, every
+  # event uses ubuntu-latest. The form `fork-pr && 'ubuntu-latest' || fromJSON(...)` is safe:
+  # `a && b || c` gives c only when b is false, and 'ubuntu-latest' is a non-empty string, so it
+  # is true. Windows and macOS jobs stay on GitHub-hosted runners.
   build:
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-latest' || fromJSON(vars.LINUX_RUNS_ON || '"ubuntu-latest"') }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -47,15 +54,15 @@ jobs:
           echo "Version: ${VERSION} (tag: ${LATEST_TAG}, +${COMMITS_SINCE} commits)"
 
       - name: Restore
-        run: dotnet restore
+        run: dotnet restore -p:EnableAppHostPackDownload=true
 
       - name: Build
         env:
           BUILD_VERSION: ${{ steps.version.outputs.version }}
-        run: dotnet build -c Release --no-restore -p:Version="$BUILD_VERSION"
+        run: dotnet build -c Release --no-restore -p:Version="$BUILD_VERSION" -p:EnableAppHostPackDownload=true
 
       - name: Test
-        run: dotnet test -c Release --no-build --logger "trx;LogFileName=test-results.trx" --results-directory ./TestResults
+        run: dotnet test -c Release --no-build --logger "trx;LogFileName=test-results.trx" --results-directory ./TestResults -p:EnableAppHostPackDownload=true
 
       - name: Upload test results
         if: always()
@@ -84,7 +91,7 @@ jobs:
   # projects build net10.0 alone (Directory.Build.props adds net11.0 only on SDK 11). It proves
   # those builds need nothing from SDK 11, and that a host still on SDK 10 can build.
   build-sdk10:
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-latest' || fromJSON(vars.LINUX_RUNS_ON || '"ubuntu-latest"') }}
     steps:
       - uses: actions/checkout@v4
 
@@ -106,11 +113,11 @@ jobs:
 
       - name: Build
         run: |
-          dotnet build -c Release
+          dotnet build -c Release -p:EnableAppHostPackDownload=true
 
       - name: Test
         run: |
-          dotnet test -c Release --no-build
+          dotnet test -c Release --no-build -p:EnableAppHostPackDownload=true
 
   publish:
     needs: [build, build-sdk10]
@@ -118,7 +125,7 @@ jobs:
     # the artifact so it's available for local download + manual publish via
     # `dotnet nuget push --api-key "$PHOENIXML_NUGET_API"` if CI publish ever fails.
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-latest' || fromJSON(vars.LINUX_RUNS_ON || '"ubuntu-latest"') }}
     permissions:
       contents: read
     steps:
